@@ -2096,6 +2096,51 @@
           <div id="newsletterList"><div style="padding:14px;color:#555;text-align:center">Loading…</div></div>
         </div>
       </div>
+
+      <!-- Email delivery dashboard (SendGrid webhook) -->
+      <div class="admin-section" style="margin-top:20px">
+        <div class="admin-section-head">
+          <span class="admin-section-title">📬 Email delivery</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <input id="emailActivityEmail" type="text" placeholder="Filter by email…" style="background:#0d0d0d;border:1px solid #2a2a2a;color:#fff;font-size:12px;padding:7px 10px;border-radius:6px;min-width:200px">
+            <select id="emailActivityType" style="background:#0d0d0d;border:1px solid #2a2a2a;color:#fff;font-size:12px;padding:7px 10px;border-radius:6px">
+              <option value="">All events</option>
+              <option value="delivered">Delivered</option>
+              <option value="bounce">Bounce</option>
+              <option value="dropped">Dropped</option>
+              <option value="deferred">Deferred</option>
+              <option value="spam_report">Spam report</option>
+              <option value="open">Open</option>
+              <option value="click">Click</option>
+              <option value="unsubscribe">Unsubscribe</option>
+              <option value="processed">Processed</option>
+            </select>
+            <button class="admin-btn" data-atp-call="loadEmailActivity" style="font-size:12px;padding:7px 14px">↻ Refresh</button>
+          </div>
+        </div>
+        <div class="admin-section-body">
+          <div style="font-size:12px;color:#888;margin-bottom:14px;line-height:1.6">
+            Live feed of SendGrid delivery events for the last 30 days. Set <code style="background:#1a1a1a;padding:2px 6px;border-radius:3px;color:#A8FF00">SENDGRID_WEBHOOK_PUBLIC_KEY</code> + enable the Event Webhook in SendGrid pointing to <code style="background:#1a1a1a;padding:2px 6px;border-radius:3px;color:#A8FF00">/api/sendgrid/events</code>.
+          </div>
+          <div id="emailStats" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px"></div>
+          <div id="emailActivityList"><div style="padding:14px;color:#555;text-align:center">Click Refresh to load.</div></div>
+        </div>
+      </div>
+
+      <!-- Resend magic link + suppressions -->
+      <div class="admin-section" style="margin-top:20px">
+        <div class="admin-section-head">
+          <span class="admin-section-title">🔑 Resend magic link / lift suppression</span>
+        </div>
+        <div class="admin-section-body">
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+            <input id="emailResendInput" type="email" placeholder="member@example.com" style="flex:1;min-width:240px;background:#0d0d0d;border:1px solid #2a2a2a;color:#fff;font-size:13px;padding:9px 12px;border-radius:6px">
+            <button class="admin-btn admin-btn-primary" data-atp-call="resendMagicLink" style="font-size:12px;padding:9px 16px">📧 Send + show URL</button>
+            <button class="admin-btn" data-atp-call="checkSuppressions" style="font-size:12px;padding:9px 16px">🔍 Check suppressions</button>
+          </div>
+          <div id="emailResendResult" style="font-size:12px;color:#888;line-height:1.6"></div>
+        </div>
+      </div>
     </div>
 
     <!-- ── PARTNERS section ──────────────────────────────────
@@ -2462,7 +2507,7 @@
 <div class="admin-toast" id="adminToast"></div>
 <!-- Admin modules — load order matters: core defines globals + showAdminSection
      hook in init.js wires the per-section loaders, so init.js must come last. -->
-<script src="/admin/bundle.min.js?v=862b3aaf4d"></script>
+<script src="/admin/bundle.min.js?v=d7e4ebaafa"></script>
 
 
 

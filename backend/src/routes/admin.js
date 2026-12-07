@@ -3,6 +3,7 @@ const { query, transaction } = require('../db');
 const { COUNTED_MEMBER_SQL } = require('../services/memberCount');
 const { authenticate, requireAdmin } = require('../middleware/auth');
 const audit = require('../services/audit');
+const sg = require('../services/sendgridEvents');
 
 // All admin routes require authentication + admin role
 router.use(authenticate, requireAdmin);
@@ -1677,6 +1678,155 @@ router.post('/ambassador-schedule/attendance', async (req, res, next) => {
     );
     audit.log(req, 'ambassador.attendance.' + status, 'member', ambassadorId, { day, note });
     res.json({ success: true, attendance: rows[0] });
+  } catch (err) { next(err); }
+});
+
+// ── EMAIL DELIVERY DASHBOARD (2026-12-06) ─────────────────────
+// Built after Nastea reported not receiving her magic-link email even
+// though the backend said "sent". Root cause is almost always a
+// SendGrid suppression, bounce, or Gmail spam-folder route — none of
+// which show up in our own logs without the Event Webhook enabled.
+//
+// Flow:
+//   - SendGrid posts delivery events to /api/sendgrid/events
+//   - We store each into email_events (see migrate-email-events)
+//   - The endpoints below power the admin "Email delivery" panel
+//
+// None of these mutate SendGrid state except /suppressions DELETE,
+// which is what you'll click after confirming a suppression is why a
+// member stopped getting mail.
+
+const emailService = require('../services/email');
+
+// Last-N events, optionally filtered by email / member / event type.
+router.get('/email/activity', async (req, res, next) => {
+  try {
+    const limit = Math.min(500, Math.max(10, parseInt(req.query.limit, 10) || 100));
+    const email = (req.query.email || '').toString().trim().toLowerCase();
+    const type  = (req.query.type  || '').toString().trim().toLowerCase();
+
+    const where = [];
+    const vals  = [];
+    if (email) { vals.push('%' + email + '%'); where.push(`LOWER(e.email) LIKE $${vals.length}`); }
+    if (type)  { vals.push(type);              where.push(`e.event_type = $${vals.length}`);      }
+    const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
+    vals.push(limit);
+
+    const { rows } = await query(
+      `SELECT e.id, e.email, e.event_type, e.reason, e.status, e.response,
+              e.attempt, e.category, e.timestamp, e.sg_message_id,
+              e.member_id, m.first_name, m.last_name
+         FROM email_events e
+         LEFT JOIN members m ON m.id = e.member_id
+         ${whereSql}
+         ORDER BY e.timestamp DESC
+         LIMIT $${vals.length}`,
+      vals
+    ).catch((err) => {
+      if (err.code === '42P01') return { rows: [], _missing: true }; // table missing
+      throw err;
+    });
+
+    if (rows._missing) {
+      return res.status(503).json({
+        error: 'email_events table missing — run POST /api/auth/migrate-email-events first.',
+        events: [],
+      });
+    }
+    res.json({ events: rows, limit });
+  } catch (err) { next(err); }
+});
+
+// Aggregate counts for the panel header — "last 7 days: 1,243 delivered,
+// 4 bounced, 2 dropped, 1 spam report". Cheap single query.
+router.get('/email/stats', async (req, res, next) => {
+  try {
+    const { rows } = await query(
+      `SELECT
+         event_type,
+         COUNT(*)                                                                AS total,
+         COUNT(*) FILTER (WHERE timestamp >= NOW() - INTERVAL '24 hours')        AS last_24h,
+         COUNT(*) FILTER (WHERE timestamp >= NOW() - INTERVAL '7 days')          AS last_7d
+       FROM email_events
+       WHERE timestamp >= NOW() - INTERVAL '30 days'
+       GROUP BY event_type
+       ORDER BY event_type`
+    ).catch((err) => {
+      if (err.code === '42P01') return { rows: [], _missing: true };
+      throw err;
+    });
+    if (rows._missing) {
+      return res.status(503).json({ error: 'email_events table missing', stats: [] });
+    }
+    res.json({ stats: rows });
+  } catch (err) { next(err); }
+});
+
+// SendGrid suppressions passthrough — bounces / blocks / spam_reports /
+// invalid_emails. Each returns up to 500 of the most recent entries.
+router.get('/email/suppressions/:list', async (req, res, next) => {
+  try {
+    const result = await sg.listSuppressions(req.params.list, Math.min(500, parseInt(req.query.limit, 10) || 100));
+    if (!result.ok) return res.status(result.reason.includes('SENDGRID_API_KEY') ? 503 : 502).json({ error: result.reason });
+    res.json({ list: req.params.list, entries: result.data });
+  } catch (err) { next(err); }
+});
+
+// Remove an entry from one of SendGrid's suppression lists. Use this
+// after confirming Mr. Nobody's address on the Bounces list is wrong.
+router.delete('/email/suppressions/:list/:email', async (req, res, next) => {
+  try {
+    const result = await sg.removeSuppression(req.params.list, req.params.email);
+    if (!result.ok) return res.status(result.reason.includes('SENDGRID_API_KEY') ? 503 : 502).json({ error: result.reason });
+    audit.log(req, 'email.suppression_removed', 'email', null, { list: req.params.list, email: req.params.email });
+    res.json({ ok: true });
+  } catch (err) { next(err); }
+});
+
+// Admin-triggered resend of a magic link to a member. Returns the URL so
+// the admin can paste it back into the member's chat if email delivery
+// is truly broken. Never emits the raw token to logs.
+router.post('/email/resend-magic-link', async (req, res, next) => {
+  try {
+    const crypto = require('crypto');
+    const email = (req.body.email || '').toString().trim().toLowerCase();
+    const sendEmail = req.body.send !== false; // default: send + return
+    if (!email) return res.status(400).json({ error: 'email required' });
+
+    const mRes = await query('SELECT id, email, first_name FROM members WHERE LOWER(email)=$1 LIMIT 1', [email]);
+    if (!mRes.rows.length) return res.status(404).json({ error: 'No member with that email.' });
+    const member = mRes.rows[0];
+
+    const rawToken  = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+    await query(
+      `INSERT INTO auth_tokens (member_id, token_hash, type, expires_at)
+       VALUES ($1, $2, 'magic_link', $3)`,
+      [member.id, tokenHash, expiresAt]
+    );
+
+    const baseUrl = (process.env.FRONTEND_URL ||
+      `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+    const magicUrl = `${baseUrl}/auth/verify?token=${rawToken}&email=${encodeURIComponent(member.email)}`;
+
+    let delivery = null;
+    if (sendEmail) {
+      delivery = await emailService.sendMagicLink(member, magicUrl);
+    }
+
+    audit.log(req, 'email.magic_link_resent', 'member', member.id, {
+      email: member.email, send_attempted: sendEmail,
+      delivery_ok: delivery ? delivery.ok : null,
+    });
+
+    res.json({
+      ok: true,
+      member: { id: member.id, email: member.email, first_name: member.first_name },
+      magic_url: magicUrl,   // paste-back fallback — admin UI shows this once
+      expires_at: expiresAt,
+      delivery: delivery,    // { ok, code, reason } or null when send=false
+    });
   } catch (err) { next(err); }
 });
 

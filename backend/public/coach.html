@@ -360,6 +360,16 @@ button{cursor:pointer;font-family:var(--ff-body);background:none;border:none;col
     </div>
   </section>
 
+  <!-- 8b. PERSONAL RECORDS (founder 2026-12-07) ────────────────
+       Read-only PR grid pulled from /api/prs/members/:id. Visible
+       to any signed-in viewer; stays hidden for anonymous visitors
+       (the endpoint requires auth) and when the coach has no PRs. -->
+  <section class="cp-section" id="cp-records-section" style="display:none">
+    <div class="cp-section-title">Personal <span class="acc">records</span></div>
+    <div class="cp-section-sub">Timed + rep bests, dated so progress is visible.</div>
+    <div id="cp-records-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px"></div>
+  </section>
+
   <!-- 9. CREDENTIALS -->
   <section class="cp-section" id="cp-creds-section" style="display:none">
     <div class="cp-section-title">Credentials</div>
@@ -674,6 +684,10 @@ button{cursor:pointer;font-family:var(--ff-body);background:none;border:none;col
        (repeat ratings update their previous one); visitors go anonymous. */
     initRateBlock(c.id);
 
+    /* Personal Records — only shown to signed-in viewers (endpoint
+       requires auth). Fails quietly before migrate-prs has run. */
+    loadCoachRecords(c.id);
+
     /* Credentials */
     var certs = arr(p.certifications);
     var hasLangs = langs.length > 0;
@@ -796,6 +810,61 @@ button{cursor:pointer;font-family:var(--ff-body);background:none;border:none;col
 
   function getToken() {
     try { return localStorage.getItem('atp_token') || ''; } catch (e) { return ''; }
+  }
+
+  /* ── Personal Records (read-only, logged-in viewers) ────── */
+  function _crFormatTime(secs){
+    if (secs == null || !Number.isFinite(+secs)) return '—';
+    secs = Math.round(+secs);
+    var h = Math.floor(secs/3600), m = Math.floor((secs%3600)/60), s = secs%60;
+    var pad = function(n){ return String(n).padStart(2,'0'); };
+    return h > 0 ? h+':'+pad(m)+':'+pad(s) : m+':'+pad(s);
+  }
+  function _crFormatDate(iso){
+    if (!iso) return '';
+    try { return new Date(iso).toLocaleDateString(undefined, { year:'numeric', month:'short', day:'numeric' }); }
+    catch(e){ return ''; }
+  }
+  function loadCoachRecords(coachId){
+    var tok = getToken();
+    if (!tok) return;           // anonymous viewers don't see PRs (endpoint 401s)
+    fetch('/api/prs/members/' + encodeURIComponent(coachId), {
+      headers: { 'Authorization': 'Bearer ' + tok }
+    }).then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function(data){
+        var types   = (data && data.types)   || [];
+        var best    = (data && data.best)    || {};
+        var entries = (data && data.entries) || [];
+        if (!types.length) return;
+        // Only show the section when the coach has at least one PR.
+        var hasAny = Object.keys(best).length > 0;
+        if (!hasAny) return;
+        var historyByType = {};
+        entries.forEach(function(e){
+          (historyByType[e.pr_type] = historyByType[e.pr_type] || []).push(e);
+        });
+        var grid = document.getElementById('cp-records-grid');
+        if (!grid) return;
+        grid.innerHTML = types.map(function(t){
+          var b = best[t.slug];
+          if (!b) return '';
+          var value = t.unit === 'time' ? _crFormatTime(b.value_seconds) : (b.value_reps + ' reps');
+          var distance = t.distance ? ' · ' + t.distance : '';
+          var hist = historyByType[t.slug] || [];
+          var histBits = hist.map(function(e){
+            var v = t.unit === 'time' ? _crFormatTime(e.value_seconds) : (e.value_reps + ' reps');
+            return '<div style="display:flex;justify-content:space-between;padding:4px 0;border-top:1px solid rgba(255,255,255,.06);font-size:12px"><span style="color:#fff">'+v+'</span><span style="color:#888">'+_crFormatDate(e.recorded_at)+'</span></div>';
+          }).join('');
+          return '<div style="background:#161616;border:1px solid rgba(255,255,255,.10);border-radius:12px;padding:14px 16px">'
+            + '<div style="font-size:12px;color:#aaa;letter-spacing:.04em;text-transform:uppercase">'+(t.icon||'')+' '+t.name+distance+'</div>'
+            + '<div style="margin-top:6px;font-family:var(--ff-display);font-size:26px;font-weight:700;color:var(--green)">'+value+'</div>'
+            + '<div style="color:#888;font-size:11px">'+_crFormatDate(b.recorded_at)+'</div>'
+            + (hist.length > 1 ? '<details style="margin-top:8px"><summary style="cursor:pointer;color:#888;font-size:11px">History · '+hist.length+'</summary>'+histBits+'</details>' : '')
+            + '</div>';
+        }).join('');
+        document.getElementById('cp-records-section').style.display = 'block';
+      })
+      .catch(function(){ /* silent — section stays hidden */ });
   }
 
   function initRateBlock(coachId) {

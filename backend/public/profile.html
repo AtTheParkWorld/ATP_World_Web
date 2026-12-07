@@ -856,6 +856,7 @@ img{display:block;max-width:100%}a{color:inherit;text-decoration:none}button{cur
             <button class="menu-item" data-tab="sessions"     data-atp-call="showTab" data-args='["sessions"]'    role="menuitem">📅 Sessions</button>
             <button class="menu-item" data-tab="streak"       data-atp-call="showTab" data-args='["streak"]'      role="menuitem">🔥 My Streak</button>
             <button class="menu-item" data-tab="achievements" data-atp-call="showTab" data-args='["achievements"]' role="menuitem">🏆 Achievements</button>
+            <button class="menu-item" data-tab="records"      data-atp-call="showTab" data-args='["records"]'     role="menuitem">📈 Personal Records</button>
             <button class="menu-item" data-tab="challenges"   data-atp-call="showTab" data-args='["challenges"]'  role="menuitem">🎯 Challenges</button>
             <div class="profile-menu-divider"></div>
             <div class="menu-section-label">Community</div>
@@ -1177,6 +1178,46 @@ img{display:block;max-width:100%}a{color:inherit;text-decoration:none}button{cur
         <div class="widget">
           <div class="widget-head"><span class="widget-title">Achievements</span><span style="font-size:12px;color:var(--muted)">8 of 24 unlocked</span></div>
           <div class="widget-body"><div class="achievement-grid" id="allAchievements"></div></div>
+        </div>
+      </div>
+
+      <!-- PERSONAL RECORDS (founder 2026-12-07) ────────────────────
+           Manual-entry PR log, one card per activity. Current best is
+           derived on the client from the entries list; each entry is
+           dated so members see their progression. Future wearable sync
+           will post to the same endpoint with source='wearable'. -->
+      <div class="profile-panel" id="panel-records">
+        <div class="widget">
+          <div class="widget-head">
+            <span class="widget-title">Personal Records</span>
+            <button type="button" class="pf-btn primary" data-atp-call="openPrForm" data-args='[]' style="padding:6px 14px;font-size:12px">+ Add PR</button>
+          </div>
+          <div class="widget-body">
+            <div id="prEditWrap" style="display:none;background:rgba(168,255,0,.06);border:1px solid rgba(168,255,0,.18);border-radius:10px;padding:14px 16px;margin-bottom:16px">
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+                <label style="font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:4px">Activity
+                  <select id="prTypeSelect" style="background:var(--dark2);color:var(--white);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px"></select>
+                </label>
+                <label style="font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:4px">Date
+                  <input type="date" id="prDateInput" style="background:var(--dark2);color:var(--white);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px">
+                </label>
+                <label style="font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:4px" id="prTimeWrap">Time (hh:mm:ss or mm:ss)
+                  <input type="text" id="prTimeInput" placeholder="e.g. 1:45:30 or 22:40" style="background:var(--dark2);color:var(--white);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px">
+                </label>
+                <label style="font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:4px;display:none" id="prRepsWrap">Reps
+                  <input type="number" id="prRepsInput" min="1" max="100000" placeholder="e.g. 45" style="background:var(--dark2);color:var(--white);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px">
+                </label>
+                <label style="grid-column:1 / -1;font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:4px">Notes (optional)
+                  <input type="text" id="prNotesInput" maxlength="200" placeholder="Where, how, who with…" style="background:var(--dark2);color:var(--white);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px">
+                </label>
+              </div>
+              <div style="display:flex;gap:8px;justify-content:flex-end">
+                <button type="button" class="pf-btn" data-atp-call="closePrForm" data-args='[]' style="padding:7px 14px;font-size:13px">Cancel</button>
+                <button type="button" class="pf-btn primary" data-atp-call="savePr" data-args='[]' style="padding:7px 14px;font-size:13px">Save PR</button>
+              </div>
+            </div>
+            <div class="pr-grid" id="prGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px"></div>
+          </div>
         </div>
       </div>
 
@@ -1926,6 +1967,7 @@ function showTab(name, btn) {
   }
   // Theme 14 — lazy-load own posts when the My Posts tab opens
   if (name === 'myposts') { try { loadMyPosts(); } catch(e) {} }
+  if (name === 'records') { try { loadMyPrs(); } catch(e) {} }
   // My orders — fresh Shopify order history each time the tab opens.
   if (name === 'orders') { try { loadMyOrders(); } catch(e) {} }
   // Ambassador dashboard — real data (founder 2026-08-28): today's
@@ -4150,6 +4192,202 @@ function openProfileCompletionEdit() {
   if (f) { try { f.focus({ preventScroll: true }); } catch (e) { try { f.focus(); } catch (e2) {} } }
 }
 window.openProfileCompletionEdit = openProfileCompletionEdit;
+
+// ── PERSONAL RECORDS (founder 2026-12-07) ────────────────────
+// Lazy-loaded on tab open. Entries list comes from /api/prs/members/:id;
+// current best + history is derived client-side. For now it only renders
+// the signed-in member's own log; the public view ships on coach.html
+// and (later) on a dedicated member public-profile page.
+var PR_STATE = { types: [], entries: [], best: {}, memberId: null };
+
+function _prFormatTime(secs){
+  if (secs == null || !Number.isFinite(+secs)) return '—';
+  secs = Math.round(+secs);
+  var h = Math.floor(secs/3600), m = Math.floor((secs%3600)/60), s = secs%60;
+  var pad = function(n){ return String(n).padStart(2,'0'); };
+  return h > 0 ? h+':'+pad(m)+':'+pad(s) : m+':'+pad(s);
+}
+function _prParseTime(str){
+  if (typeof str !== 'string') return null;
+  var parts = str.trim().split(':').map(function(p){ return p.trim(); });
+  if (!parts.every(function(p){ return /^\d+$/.test(p); })) return null;
+  if (parts.length === 2) return (+parts[0])*60 + (+parts[1]);
+  if (parts.length === 3) return (+parts[0])*3600 + (+parts[1])*60 + (+parts[2]);
+  return null;
+}
+function _prFormatDate(iso){
+  if (!iso) return '';
+  try {
+    var d = new Date(iso);
+    return d.toLocaleDateString(undefined, { year:'numeric', month:'short', day:'numeric' });
+  } catch(e){ return ''; }
+}
+
+function _prHeaders(){
+  var tok = localStorage.getItem('atp_token') || '';
+  var h = { 'Content-Type': 'application/json' };
+  if (tok) h['Authorization'] = 'Bearer ' + tok;
+  return h;
+}
+async function _prFetch(path, init){
+  var opts = Object.assign({ headers: _prHeaders() }, init || {});
+  var r = await fetch(path, opts);
+  var data = null;
+  try { data = await r.json(); } catch(e) {}
+  if (!r.ok) { var msg = (data && data.error) || ('HTTP '+r.status); throw new Error(msg); }
+  return data || {};
+}
+
+async function loadMyPrs(){
+  if (!window.ATP || !window.ATP.isLoggedIn()) return;
+  var me = window.ATP.getUser && window.ATP.getUser();
+  var mid = me && me.id;
+  if (!mid) return;
+  PR_STATE.memberId = mid;
+  var grid = document.getElementById('prGrid');
+  if (grid) grid.innerHTML = '<div style="color:var(--muted);font-size:13px;grid-column:1 / -1">Loading records…</div>';
+  try {
+    var data = await _prFetch('/api/prs/members/'+encodeURIComponent(mid));
+    PR_STATE.types   = data.types   || [];
+    PR_STATE.entries = data.entries || [];
+    PR_STATE.best    = data.best    || {};
+    renderPrGrid({ editable: true });
+    renderPrTypeSelect();
+  } catch (err) {
+    if (grid) grid.innerHTML = '<div style="color:var(--muted);font-size:13px;grid-column:1 / -1">Couldn\'t load your records. Please refresh.</div>';
+  }
+}
+
+function renderPrGrid(opts){
+  var editable = !!(opts && opts.editable);
+  var grid = document.getElementById('prGrid');
+  if (!grid) return;
+  if (!PR_STATE.types.length) { grid.innerHTML = ''; return; }
+  var historyByType = {};
+  PR_STATE.entries.forEach(function(e){
+    (historyByType[e.pr_type] = historyByType[e.pr_type] || []).push(e);
+  });
+  grid.innerHTML = PR_STATE.types.map(function(t){
+    var best = PR_STATE.best[t.slug];
+    var value = best ? (t.unit === 'time' ? _prFormatTime(best.value_seconds) : (best.value_reps + ' reps')) : '—';
+    var dateLine = best ? _prFormatDate(best.recorded_at) : (editable ? 'No PR yet — tap + Add PR' : 'No PR yet');
+    var history = (historyByType[t.slug] || []);
+    var historyHtml = history.length ? history.map(function(e){
+      var v = t.unit === 'time' ? _prFormatTime(e.value_seconds) : (e.value_reps + ' reps');
+      var delBtn = editable ? ('<button type="button" data-atp-call="deletePr" data-args=\'["'+e.id+'"]\' style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:11px;margin-left:8px" title="Delete">✕</button>') : '';
+      var notes = e.notes ? ('<div style="color:var(--muted);font-size:11px;margin-top:2px">'+_escapeHtml(e.notes)+'</div>') : '';
+      return '<div style="display:flex;justify-content:space-between;align-items:flex-start;padding:6px 0;border-top:1px solid var(--line-soft);font-size:12px">'
+        + '<div><div style="color:var(--white);font-weight:600">'+v+'</div>'
+        + '<div style="color:var(--muted);font-size:11px">'+_prFormatDate(e.recorded_at)+'</div>'
+        + notes+'</div>'
+        + delBtn
+        + '</div>';
+    }).join('') : '<div style="color:var(--muted);font-size:12px;padding:6px 0">No history yet.</div>';
+    var distance = t.distance ? ' <span style="color:var(--muted);font-weight:400;font-size:12px">· '+t.distance+'</span>' : '';
+    return '<div class="pr-card" style="background:var(--dark2);border:1px solid var(--line);border-radius:12px;padding:14px 16px">'
+      + '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'
+      +   '<div style="font-size:13px;font-weight:600;color:var(--white)">'+(t.icon||'')+' '+t.name+distance+'</div>'
+      + '</div>'
+      + '<div style="margin-top:6px;font-family:var(--ff-display);font-size:28px;font-weight:700;color:var(--green);letter-spacing:.02em">'+value+'</div>'
+      + '<div style="color:var(--muted);font-size:11px">'+dateLine+'</div>'
+      + (history.length ? '<details style="margin-top:8px"><summary style="cursor:pointer;color:var(--muted);font-size:11px;user-select:none">History · '+history.length+'</summary><div style="margin-top:4px">'+historyHtml+'</div></details>' : '')
+      + '</div>';
+  }).join('');
+}
+window.loadMyPrs = loadMyPrs;
+
+function _escapeHtml(s){
+  return String(s||'').replace(/[&<>"']/g, function(c){
+    return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c];
+  });
+}
+
+function renderPrTypeSelect(){
+  var sel = document.getElementById('prTypeSelect');
+  if (!sel) return;
+  sel.innerHTML = PR_STATE.types.map(function(t){
+    return '<option value="'+t.slug+'" data-unit="'+t.unit+'">'+t.name+(t.distance ? ' ('+t.distance+')' : '')+'</option>';
+  }).join('');
+  updatePrFormUnit();
+}
+function updatePrFormUnit(){
+  var sel = document.getElementById('prTypeSelect');
+  var opt = sel && sel.options[sel.selectedIndex];
+  var unit = opt && opt.getAttribute('data-unit');
+  var tw = document.getElementById('prTimeWrap');
+  var rw = document.getElementById('prRepsWrap');
+  if (unit === 'reps') { if (tw) tw.style.display='none'; if (rw) rw.style.display='flex'; }
+  else { if (tw) tw.style.display='flex'; if (rw) rw.style.display='none'; }
+}
+window.updatePrFormUnit = updatePrFormUnit;
+
+function openPrForm(){
+  var w = document.getElementById('prEditWrap');
+  if (!w) return;
+  w.style.display = 'block';
+  var di = document.getElementById('prDateInput');
+  if (di && !di.value) {
+    var d = new Date();
+    var pad = function(n){ return String(n).padStart(2,'0'); };
+    di.value = d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+  }
+  var sel = document.getElementById('prTypeSelect');
+  if (sel && !sel._wired) { sel.addEventListener('change', updatePrFormUnit); sel._wired = true; }
+  updatePrFormUnit();
+}
+window.openPrForm = openPrForm;
+function closePrForm(){
+  var w = document.getElementById('prEditWrap');
+  if (w) w.style.display = 'none';
+  ['prTimeInput','prRepsInput','prNotesInput'].forEach(function(id){
+    var el = document.getElementById(id); if (el) el.value = '';
+  });
+}
+window.closePrForm = closePrForm;
+
+async function savePr(){
+  var sel = document.getElementById('prTypeSelect');
+  var slug = sel && sel.value;
+  var opt = sel && sel.options[sel.selectedIndex];
+  var unit = opt && opt.getAttribute('data-unit');
+  if (!slug || !unit) return;
+  var payload = { pr_type: slug };
+  if (unit === 'time') {
+    var raw = (document.getElementById('prTimeInput')||{}).value;
+    var secs = _prParseTime(raw);
+    if (!secs || secs <= 0) { showMessage('Enter time as mm:ss or h:mm:ss'); return; }
+    payload.value_seconds = secs;
+  } else {
+    var reps = parseInt((document.getElementById('prRepsInput')||{}).value, 10);
+    if (!(reps > 0)) { showMessage('Enter a positive number of reps'); return; }
+    payload.value_reps = reps;
+  }
+  var dateStr = (document.getElementById('prDateInput')||{}).value;
+  if (dateStr) payload.recorded_at = dateStr;
+  var notes = (document.getElementById('prNotesInput')||{}).value;
+  if (notes && notes.trim()) payload.notes = notes.trim();
+  try {
+    await _prFetch('/api/prs/me', { method:'POST', body: JSON.stringify(payload) });
+    closePrForm();
+    showMessage('PR saved');
+    await loadMyPrs();
+  } catch (err) {
+    showMessage((err && err.message) || 'Could not save PR');
+  }
+}
+window.savePr = savePr;
+
+async function deletePr(id){
+  if (!id) return;
+  if (!confirm('Delete this PR entry?')) return;
+  try {
+    await _prFetch('/api/prs/me/'+encodeURIComponent(id), { method:'DELETE' });
+    await loadMyPrs();
+  } catch (err) {
+    showMessage((err && err.message) || 'Could not delete PR');
+  }
+}
+window.deletePr = deletePr;
 
 function saveProfile(){
   if (!window.ATP || !window.ATP.isLoggedIn()) {

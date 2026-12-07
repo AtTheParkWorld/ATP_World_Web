@@ -155,7 +155,7 @@ const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, max: 300,
   standardHeaders: 'draft-7', legacyHeaders: false,
   // Stripe webhooks bypass — see writeLimiter for rationale.
-  skip: (req) => req.path === '/api/billing/webhook' || req.path === '/api/v1/billing/webhook',
+  skip: (req) => req.path === '/api/billing/webhook' || req.path === '/api/v1/billing/webhook' || req.path === '/api/sendgrid/events',
   message: { error: 'Too many requests, please try again later.' },
 });
 const writeLimiter = rateLimit({
@@ -168,6 +168,7 @@ const writeLimiter = rateLimit({
   skip: (req) => {
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
     if (req.path === '/api/billing/webhook' || req.path === '/api/v1/billing/webhook') return true;
+    if (req.path === '/api/sendgrid/events') return true;
     return false;
   },
   message: { error: 'Too many write operations, please slow down.' },
@@ -221,6 +222,14 @@ app.post('/api/billing/webhook',
 app.post('/api/v1/billing/webhook',
   express.raw({ type: 'application/json' }),
   billingRoutes.webhookHandler);
+
+// SendGrid event webhook — same rationale as Stripe: signature
+// verification needs the raw body. Also exempt from rate limits
+// below so SendGrid's own retry cascade doesn't get throttled.
+const sendgridWebhook = require('./routes/sendgridWebhook');
+app.post('/api/sendgrid/events',
+  express.raw({ type: 'application/json', limit: '5mb' }),
+  sendgridWebhook.handler);
 
 // 15 MB JSON body — base64-encoded media is ~33% larger than the
 // source file, so a 10 MB image (our app-level cap) becomes ~13.4 MB
@@ -786,6 +795,7 @@ const ROUTES = [
   ['corporate',    require('./routes/corporate')],
   ['promos',       require('./routes/promos')],
   ['config',       require('./routes/config')],
+  ['prs',          require('./routes/prs')],
 ];
 // 30x30 Challenges (founder 2026-10-19). Admin routes first so /admin/…
 // never reaches the public router's /:id patterns.

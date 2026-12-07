@@ -1808,6 +1808,79 @@ router.post('/migrate-newsletter', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// ── POST /api/auth/migrate-email-events ───────────────────────
+// Stores per-event delivery data from SendGrid's Event Webhook so the
+// admin panel can diagnose "member says they didn't get the magic
+// link" without hopping to the SendGrid dashboard. Idempotent.
+router.post('/migrate-email-events', async (req, res, next) => {
+  try {
+    const { setupKey } = req.body;
+    if (setupKey !== process.env.ADMIN_SETUP_KEY) return res.status(401).json({ error: 'Unauthorized' });
+
+    await query(`CREATE TABLE IF NOT EXISTS email_events (
+      id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      email           TEXT NOT NULL,
+      member_id       UUID REFERENCES members(id) ON DELETE SET NULL,
+      event_type      VARCHAR(32) NOT NULL,
+      smtp_id         TEXT,
+      sg_event_id     TEXT UNIQUE,
+      sg_message_id   TEXT,
+      reason          TEXT,
+      status          TEXT,
+      response        TEXT,
+      attempt         INT,
+      category        TEXT[],
+      timestamp       TIMESTAMPTZ NOT NULL,
+      raw             JSONB,
+      created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+    await query(`CREATE INDEX IF NOT EXISTS idx_email_events_email
+                  ON email_events (LOWER(email), timestamp DESC)`);
+    await query(`CREATE INDEX IF NOT EXISTS idx_email_events_member
+                  ON email_events (member_id, timestamp DESC) WHERE member_id IS NOT NULL`);
+    await query(`CREATE INDEX IF NOT EXISTS idx_email_events_type
+                  ON email_events (event_type, timestamp DESC)`);
+    await query(`CREATE INDEX IF NOT EXISTS idx_email_events_recent
+                  ON email_events (timestamp DESC)`);
+
+    res.json({ success: true, message: 'email_events schema ready.' });
+  } catch (err) { next(err); }
+});
+
+// ── POST /api/auth/migrate-prs ────────────────────────────────
+// Founder 2026-12-07. Personal Records log on members' profiles.
+// One row per logged entry (not one per activity) so progression
+// is preserved — the "current" PR is derived at read time. Future
+// wearable integrations will write here with source='wearable'.
+router.post('/migrate-prs', async (req, res, next) => {
+  try {
+    const { setupKey } = req.body;
+    if (setupKey !== process.env.ADMIN_SETUP_KEY) return res.status(401).json({ error: 'Unauthorized' });
+
+    await query(`CREATE TABLE IF NOT EXISTS member_prs (
+      id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+      member_id       UUID NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+      pr_type         VARCHAR(40) NOT NULL,
+      value_seconds   INT,
+      value_reps      INT,
+      source          VARCHAR(20) NOT NULL DEFAULT 'manual',
+      notes           TEXT,
+      recorded_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT member_prs_value_chk CHECK (
+        (value_seconds IS NOT NULL AND value_seconds > 0)
+        OR (value_reps IS NOT NULL AND value_reps > 0)
+      )
+    )`);
+    await query(`CREATE INDEX IF NOT EXISTS idx_member_prs_member_type
+                  ON member_prs (member_id, pr_type, recorded_at DESC)`);
+    await query(`CREATE INDEX IF NOT EXISTS idx_member_prs_recent
+                  ON member_prs (recorded_at DESC)`);
+
+    res.json({ success: true, message: 'member_prs schema ready.' });
+  } catch (err) { next(err); }
+});
+
 // ── POST /api/auth/migrate-countries ──────────────────────────
 // Theme 8 / feedback #28, #29 — multi-country / multi-currency.
 // Adds a proper countries table (currency, symbol, atp-per-unit override)
