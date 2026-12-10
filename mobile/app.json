@@ -89,7 +89,8 @@
       [
         "onesignal-expo-plugin",
         {
-          "mode": "production"
+          "mode": "production",
+          "iPhoneDeploymentTarget": "15.1"
         }
       ],
       [
