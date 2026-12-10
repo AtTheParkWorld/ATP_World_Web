@@ -68,3 +68,21 @@ export function disconnect(provider: string): Promise<{ message: string }> {
 export function syncNow(): Promise<{ synced?: number }> {
   return api.post('/wearables/sync');
 }
+
+export interface ManualWorkoutInput {
+  client_id: string;              // dedup key — reuse Apple's workout UUID
+  workout_type: string;           // 'Running' | 'Cycling' | ...
+  started_at: string;             // ISO
+  duration_s?: number | null;
+  distance_m?: number | null;
+  calories?: number | null;
+  avg_hr?: number | null;
+  max_hr?: number | null;
+  raw?: Record<string, unknown>;
+}
+
+export function postManualWorkout(
+  input: ManualWorkoutInput
+): Promise<{ success: boolean; workout_id: string | null; dedup: boolean }> {
+  return api.post('/wearables/workouts/manual', input);
+}

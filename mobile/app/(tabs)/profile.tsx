@@ -337,6 +337,7 @@ export default function Profile() {
           <SettingsRow label="My orders"    icon="bag"      onPress={() => router.push('/orders')} />
           <SettingsRow label="Leaderboard"  icon="trophy"   onPress={() => router.push('/leaderboard')} />
           <SettingsRow label="Personal Records" icon="target" onPress={() => router.push('/profile/records')} />
+          <SettingsRow label="Apple Health"  icon="heart"  onPress={() => router.push('/profile/health')} />
           <SettingsRow label="Challenges"   icon="target"   onPress={() => router.push('/challenges')} last />
         </SettingsGroup>
 

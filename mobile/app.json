@@ -2,7 +2,7 @@
   "expo": {
     "name": "At The Park",
     "slug": "atp-mobile",
-    "version": "1.1.1",
+    "version": "1.2.0",
     "orientation": "portrait",
     "scheme": "atp",
     "userInterfaceStyle": "dark",
@@ -119,6 +119,13 @@
           "resizeMode": "contain",
           "backgroundColor": "#0a0a0a"
         }
+      ],
+      [
+        "react-native-health",
+        {
+          "healthSharePermission": "ATP reads your workouts, runs, and heart data from Apple Health to log your personal records and update your tribe stats.",
+          "healthUpdatePermission": "ATP writes workouts you log in-app back to Apple Health so your rings and activity trends stay accurate."
+        }
       ]
     ],
     "experiments": {
@@ -159,7 +166,7 @@
       "googleWebClientId": "206407083569-1dh2uj8kfvnbkbt2jtlp6kt50otn3ukb.apps.googleusercontent.com"
     },
     "owner": "at-the-park",
-    "runtimeVersion": "1.1.0",
+    "runtimeVersion": "1.2.0",
     "updates": {
       "url": "https://u.expo.dev/b9991975-6cb8-4a0a-b8c5-e91d2a372bd6"
     }
