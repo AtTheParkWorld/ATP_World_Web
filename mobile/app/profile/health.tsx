@@ -25,7 +25,7 @@ import {
   isSupported,
   matchPrSlug,
   requestAuthorization,
-  type AppleWorkout,
+  workoutTypeLabel,
 } from '@/lib/health/apple';
 import { postManualWorkout } from '@/lib/api/wearables';
 import { addPr } from '@/lib/api/prs';
@@ -82,22 +82,22 @@ export default function Health() {
       try {
         await postManualWorkout({
           client_id: 'apple-' + w.id,
-          workout_type: w.activityName,
-          started_at: w.start,
-          duration_s: Math.round((w.duration || 0) * 60),
-          distance_m: w.distance ? Math.round(w.distance) : null,
-          calories: w.calories ? Math.round(w.calories) : null,
-          raw: { source: 'apple_health', sourceName: w.sourceName, activityId: w.activityId },
+          workout_type: workoutTypeLabel(w.activityType),
+          started_at: w.startISO,
+          duration_s: w.duration_s || null,
+          distance_m: w.distance_m || null,
+          calories: w.calories || null,
+          raw: { source: 'apple_health', sourceName: w.sourceName, activityType: w.activityType },
         });
         synced++;
 
         const prSlug = matchPrSlug(w);
-        if (prSlug && w.duration > 0) {
+        if (prSlug && w.duration_s > 0) {
           try {
             await addPr({
               pr_type: prSlug,
-              value_seconds: Math.round(w.duration * 60),
-              recorded_at: w.start,
+              value_seconds: w.duration_s,
+              recorded_at: w.startISO,
               notes: `Apple Health · ${w.sourceName}`,
             });
             prsCreated++;

@@ -1,122 +1,120 @@
 /**
- * Apple HealthKit wrapper. iOS-only; on Android every call is a safe
- * no-op so the screen that renders it can stay cross-platform.
+ * Apple HealthKit wrapper (via @kingstinct/react-native-healthkit).
+ * iOS-only; on Android every call is a safe no-op so the screen can
+ * stay cross-platform.
  *
- * HealthKit is a native bridge and will NOT work inside Expo Go — it
- * requires a dev-client or production build. Callers should guard UI
- * accordingly (useIsSupported).
+ * HealthKit is a native bridge — will NOT work inside Expo Go, needs
+ * a dev client or production build. Callers should guard UI with
+ * isSupported().
  */
 import { Platform } from 'react-native';
-import type { HealthKitPermissions } from 'react-native-health';
 
-// Lazy-load the native module: on Android the require would still work
-// (it's just TS), but we never want to touch it. Guard everything.
-let AppleHealthKit: typeof import('react-native-health').default | null = null;
+// Lazy-load — Android can't require the module (native only).
+type Hk = typeof import('@kingstinct/react-native-healthkit');
+let HK: Hk | null = null;
 if (Platform.OS === 'ios') {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
-    AppleHealthKit = require('react-native-health').default;
+    HK = require('@kingstinct/react-native-healthkit');
   } catch {
-    // The library isn't linked yet (Expo Go). Leave null; isSupported() returns false.
-    AppleHealthKit = null;
+    HK = null;
   }
 }
 
 export interface AppleWorkout {
   id: string;
-  activityName: string;      // 'Running', 'HighIntensityIntervalTraining', etc.
-  activityId: number;
-  start: string;             // ISO
-  end: string;               // ISO
-  duration: number;          // minutes (per react-native-health convention)
-  distance: number;          // meters (0 for strength-only)
-  calories: number;
-  sourceName: string;        // 'Apple Watch', 'Strava', etc.
-  tracked: boolean;
+  activityType: number;        // HKWorkoutActivityType enum (37 = running)
+  startISO: string;
+  endISO: string;
+  duration_s: number;
+  distance_m: number;          // 0 when not reported
+  calories: number;            // 0 when not reported
+  sourceName: string;          // 'Apple Watch', 'Strava', etc.
 }
 
 export function isSupported(): boolean {
-  return Platform.OS === 'ios' && !!AppleHealthKit;
-}
-
-function permissions(): HealthKitPermissions {
-  // react-native-health keys. We read workouts, HR, distance, steps and
-  // energy burned so we can derive PRs + populate weekly stats.
-  if (!AppleHealthKit) {
-    return { permissions: { read: [], write: [] } };
+  if (Platform.OS !== 'ios' || !HK) return false;
+  try {
+    return HK.isHealthDataAvailable();
+  } catch {
+    return false;
   }
-  const P = AppleHealthKit.Constants.Permissions;
-  return {
-    permissions: {
-      read: [
-        P.Workout,
-        P.HeartRate,
-        P.DistanceWalkingRunning,
-        P.DistanceCycling,
-        P.StepCount,
-        P.ActiveEnergyBurned,
-      ],
-      write: [P.Workout],
-    },
-  };
 }
 
 /** Prompts the Health permission sheet. Resolves true on success. */
-export function requestAuthorization(): Promise<boolean> {
-  if (!isSupported() || !AppleHealthKit) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    AppleHealthKit!.initHealthKit(permissions(), (err) => {
-      resolve(!err);
+export async function requestAuthorization(): Promise<boolean> {
+  if (!isSupported() || !HK) return false;
+  try {
+    return await HK.requestAuthorization({
+      toRead: [
+        'HKWorkoutTypeIdentifier',
+        'HKQuantityTypeIdentifierHeartRate',
+        'HKQuantityTypeIdentifierDistanceWalkingRunning',
+        'HKQuantityTypeIdentifierDistanceCycling',
+        'HKQuantityTypeIdentifierStepCount',
+        'HKQuantityTypeIdentifierActiveEnergyBurned',
+      ],
+      toShare: ['HKWorkoutTypeIdentifier'],
     });
-  });
+  } catch {
+    return false;
+  }
 }
 
 /**
- * Fetch workouts since `sinceISO`. Returns an empty array if permissions
- * are denied or HealthKit is unavailable.
+ * Fetch workouts since `sinceISO`. Returns [] if denied or unavailable.
+ * Converts kingstinct's Quantity (meters, seconds, kcal) into flat
+ * numbers so callers don't juggle units.
  */
-export function getWorkoutsSince(sinceISO: string): Promise<AppleWorkout[]> {
-  if (!isSupported() || !AppleHealthKit) return Promise.resolve([]);
-  return new Promise((resolve) => {
-    AppleHealthKit!.getAnchoredWorkouts(
-      { startDate: sinceISO } as any,
-      (err, res) => {
-        if (err || !res?.data) return resolve([]);
-        resolve(
-          res.data.map((w) => ({
-            id: w.id,
-            activityName: w.activityName,
-            activityId: w.activityId,
-            start: w.start,
-            end: w.end,
-            duration: w.duration,
-            distance: w.distance,
-            calories: w.calories,
-            sourceName: w.sourceName,
-            tracked: w.tracked,
-          }))
-        );
-      }
-    );
-  });
+export async function getWorkoutsSince(sinceISO: string): Promise<AppleWorkout[]> {
+  if (!isSupported() || !HK) return [];
+  try {
+    const samples = await HK.queryWorkoutSamples({
+      limit: -1,
+      ascending: false,
+      filter: { startDate: new Date(sinceISO) } as any,
+    });
+    return samples.map((w: any) => ({
+      id: String(w.uuid),
+      activityType: Number(w.workoutActivityType),
+      startISO: new Date(w.startDate).toISOString(),
+      endISO: new Date(w.endDate).toISOString(),
+      duration_s: Math.round(Number(w.duration?.quantity) || 0),
+      distance_m: Math.round(Number(w.totalDistance?.quantity) || 0),
+      calories: Math.round(Number(w.totalEnergyBurned?.quantity) || 0),
+      sourceName: String(w.sourceRevision?.source?.name || 'Apple Health'),
+    }));
+  } catch {
+    return [];
+  }
 }
 
 /**
- * Normalises an Apple activity name into one of our PR slugs when the
- * workout's distance + duration qualify. Returns null when the workout
- * isn't a candidate for auto-PR logging.
+ * Normalise an Apple workout into one of our PR slugs when distance
+ * qualifies. HKWorkoutActivityType.running === 37.
  */
 export function matchPrSlug(w: AppleWorkout): string | null {
-  const name = (w.activityName || '').toLowerCase();
-  const distKm = (w.distance || 0) / 1000;
-
-  if (name.includes('running')) {
-    // Round to one decimal to allow for Garmin / phone drift.
-    if (distKm >= 4.8 && distKm <= 5.3) return '5k-run-time';
-    if (distKm >= 20.6 && distKm <= 21.5) return 'half-marathon-time';
-    if (distKm >= 41.5 && distKm <= 42.6) return 'marathon-time';
-  }
-  // Hyrox, triathlons and burpees don't have a reliable HealthKit code,
-  // so those stay manual-entry for now.
+  if (w.activityType !== 37) return null;
+  const distKm = (w.distance_m || 0) / 1000;
+  if (distKm >= 4.8 && distKm <= 5.3) return '5k-run-time';
+  if (distKm >= 20.6 && distKm <= 21.5) return 'half-marathon-time';
+  if (distKm >= 41.5 && distKm <= 42.6) return 'marathon-time';
   return null;
+}
+
+/** Human-readable label for the activity, for display + wearable_workouts.workout_type. */
+export function workoutTypeLabel(activityType: number): string {
+  switch (activityType) {
+    case 37: return 'Running';
+    case 13: return 'Cycling';
+    case 24: return 'Hiking';
+    case 52: return 'Walking';
+    case 46: return 'Swimming';
+    case 35: return 'Rowing';
+    case 20: return 'Functional Strength';
+    case 50: return 'Traditional Strength';
+    case 25: return 'HIIT';
+    case 63: return 'Yoga';
+    default: return 'Workout';
+  }
 }

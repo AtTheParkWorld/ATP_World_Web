@@ -122,10 +122,10 @@
         }
       ],
       [
-        "react-native-health",
+        "@kingstinct/react-native-healthkit",
         {
-          "healthSharePermission": "ATP reads your workouts, runs, and heart data from Apple Health to log your personal records and update your tribe stats.",
-          "healthUpdatePermission": "ATP writes workouts you log in-app back to Apple Health so your rings and activity trends stay accurate."
+          "NSHealthShareUsageDescription": "ATP reads your workouts, runs, and heart data from Apple Health to log your personal records and update your tribe stats.",
+          "NSHealthUpdateUsageDescription": "ATP writes workouts you log in-app back to Apple Health so your rings and activity trends stay accurate."
         }
       ]
     ],

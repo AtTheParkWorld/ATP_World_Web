@@ -21,6 +21,7 @@
   "dependencies": {
     "@expo-google-fonts/barlow-condensed": "^0.2.3",
     "@expo-google-fonts/dm-sans": "^0.2.3",
+    "@kingstinct/react-native-healthkit": "^16.2.0",
     "@sentry/react-native": "~7.11.0",
     "@stripe/stripe-react-native": "0.64.0",
     "@tanstack/react-query": "^5.51.23",
@@ -55,8 +56,8 @@
     "react-hook-form": "^7.52.2",
     "react-native": "0.86.2",
     "react-native-gesture-handler": "~2.32.0",
-    "react-native-health": "^1.19.0",
     "react-native-mmkv": "^3.3.3",
+    "react-native-nitro-modules": "^0.37.2",
     "react-native-onesignal": "5.2.6",
     "react-native-qrcode-svg": "^6.3.0",
     "react-native-reanimated": "4.5.1",
