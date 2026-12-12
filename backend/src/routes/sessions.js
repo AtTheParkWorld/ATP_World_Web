@@ -183,7 +183,8 @@ router.get('/', optionalAuth, async (req, res, next) => {
                 s.price_points, s.currency_code,
                 s.capacity, s.points_reward, s.status, s.is_live_enabled,
                 s.duration_mins, s.is_streamable, s.is_online, s.stream_url,
-                s.session_category, s.sport_type, s.courts, s.cancellation_reason,
+                s.session_category, s.sport_type, s.courts, s.required_levels,
+                s.cancellation_reason,
                 s.city_id, s.coach_id, s.activity_id, s.tribe_id, s.intro_video_url,
                 s.sponsor_name, s.sponsor_logo_url, s.sponsor_url,
                 s.hub_challenge_id, s.hub_challenge_stage,
@@ -232,7 +233,8 @@ router.get('/', optionalAuth, async (req, res, next) => {
                 0 AS price_points, NULL AS currency_code,
                 s.capacity, s.points_reward, s.status, s.is_live_enabled,
                 s.duration_mins, NULL AS is_streamable, NULL AS is_online, NULL AS stream_url,
-                s.session_category, s.sport_type, s.courts, s.cancellation_reason,
+                s.session_category, s.sport_type, s.courts, NULL AS required_levels,
+                s.cancellation_reason,
                 s.city_id, s.coach_id, s.activity_id, s.tribe_id, NULL AS intro_video_url,
                 NULL AS sponsor_name, NULL AS sponsor_logo_url, NULL AS sponsor_url,
                 NULL AS series_rating_avg, 0 AS series_rating_count,
@@ -633,6 +635,24 @@ router.post('/', authenticate, requireAdmin, async (req, res, next) => {
             await client.query('RELEASE SAVEPOINT set_activity');
           } catch (e) {
             await client.query('ROLLBACK TO SAVEPOINT set_activity');
+            if (e.code !== '42703') throw e;
+          }
+        }
+        // required_levels (founder 2026-12-12) — gate registration to
+        // members whose stored sport level matches one of the saved
+        // levels. Same SAVEPOINT pattern so pre-migration DBs skip.
+        if (req.body.required_levels !== undefined) {
+          await client.query('SAVEPOINT set_required_levels');
+          try {
+            const rl = Array.isArray(req.body.required_levels) && req.body.required_levels.length
+              ? JSON.stringify(req.body.required_levels)
+              : null;
+            await client.query(`UPDATE sessions SET required_levels=$1 WHERE id=$2`,
+              [rl, rows[0].id]);
+            rows[0].required_levels = rl ? JSON.parse(rl) : null;
+            await client.query('RELEASE SAVEPOINT set_required_levels');
+          } catch (e) {
+            await client.query('ROLLBACK TO SAVEPOINT set_required_levels');
             if (e.code !== '42703') throw e;
           }
         }
@@ -1447,6 +1467,22 @@ router.put('/:id', authenticate, requireAdmin, async (req, res, next) => {
       }
     }
 
+    // Required levels (founder 2026-12-12) — same pattern as activity_id:
+    // separate UPDATE so the main statements stay compact, pre-migration
+    // DBs (no required_levels column) skip silently. An empty / non-array
+    // value stores NULL ("open to all").
+    if (req.body.required_levels !== undefined) {
+      try {
+        const rl = Array.isArray(req.body.required_levels) && req.body.required_levels.length
+          ? JSON.stringify(req.body.required_levels)
+          : null;
+        await query(`UPDATE sessions SET required_levels=$1 WHERE id=$2`, [rl, id]);
+        rows[0].required_levels = rl ? JSON.parse(rl) : null;
+      } catch (e) {
+        if (e.code !== '42703') throw e;
+      }
+    }
+
     // Hover-preview video — separate UPDATE so we don't expand the big
     // PUT statements above. Pre-migration DBs (no intro_video_url col)
     // skip silently.
@@ -1912,6 +1948,13 @@ router.patch('/admin/series-update', authenticate, requireAdmin, async (req, res
     if (req.body.courts !== undefined) {
       params.push(req.body.courts ? JSON.stringify(req.body.courts) : null);
       sets.push(`courts=$${params.length}`);
+    }
+    // required_levels is JSONB — same pattern as courts
+    if (req.body.required_levels !== undefined) {
+      params.push(Array.isArray(req.body.required_levels) && req.body.required_levels.length
+        ? JSON.stringify(req.body.required_levels)
+        : null);
+      sets.push(`required_levels=$${params.length}`);
     }
     // 30x30 Challenges: the challenge link travels WITH the category. A
     // series edit used to copy the category alone — it turned every

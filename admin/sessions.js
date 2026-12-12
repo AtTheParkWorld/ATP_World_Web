@@ -522,6 +522,41 @@ function filterActivitiesByTribe() {
 
 function updateSportLevels() {
   buildCourtsUI();
+  updateRequiredLevelsUI();
+}
+
+// Required-levels gate (founder 2026-12-12): the registration flow
+// rejects members whose stored sport level isn't in this list. Only
+// shown for sports the member profile actually records a level for —
+// padel + volleyball today. Legacy sessions with no required_levels
+// stay open to all.
+function updateRequiredLevelsUI() {
+  var sport = (document.getElementById('sSport') || {}).value;
+  var block = document.getElementById('requiredLevelsBlock');
+  if (!block) return;
+  var sportsWithLevels = ['padel', 'volleyball'];
+  if (!sport || sportsWithLevels.indexOf(sport) === -1) {
+    block.style.display = 'none';
+    return;
+  }
+  block.style.display = 'block';
+  var levels = SPORT_LEVELS[sport] || [];
+  var saved = Array.isArray(window._ATP_EDIT_REQUIRED_LEVELS) ? window._ATP_EDIT_REQUIRED_LEVELS : [];
+  var container = document.getElementById('requiredLevelsOptions');
+  container.innerHTML = levels.map(function(l){
+    var on = saved.some(function(x){ return String(x).toLowerCase() === l.toLowerCase(); });
+    return '<label style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:6px;font-size:12px;cursor:pointer">' +
+      '<input type="checkbox" class="required-level-opt" value="' + l + '" ' + (on ? 'checked' : '') + ' style="accent-color:#A8FF00">' +
+      l + '</label>';
+  }).join('');
+}
+
+function getRequiredLevels() {
+  var block = document.getElementById('requiredLevelsBlock');
+  if (!block || block.style.display === 'none') return null;
+  var checked = Array.from(document.querySelectorAll('.required-level-opt:checked'));
+  if (!checked.length) return null;
+  return checked.map(function(cb){ return cb.value; });
 }
 
 function buildCourtsUI() {
@@ -867,6 +902,10 @@ async function createSession() {
     hub_challenge_id: cat === '30x30_challenge' ? ((document.getElementById('sHubChallenge') || {}).value || null) : null,
     hub_challenge_stage: cat === '30x30_challenge' ? ((document.getElementById('sHubStage') || {}).value || 'qualifier') : null,
     sport_type: sport, courts,
+    // Registration gate by level (founder 2026-12-12). Empty/null means
+    // open to all. Only present for sports with member levels (padel,
+    // volleyball) — getRequiredLevels() returns null otherwise.
+    required_levels: getRequiredLevels(),
     // Paid-session pricing (Theme 11)
     price:          price_currency || 0,
     price_points:   price_points || 0,
@@ -996,6 +1035,7 @@ function resetSessionForm() {
   // Drop any courts carried over from an edit, so a NEW session starts
   // with fresh default courts rather than the last one's setup.
   window._ATP_EDIT_COURTS = [];
+  window._ATP_EDIT_REQUIRED_LEVELS = [];
   document.getElementById('sEditId').value = '';
   document.getElementById('sName').value = '';
   document.getElementById('sDesc').value = '';
@@ -1123,7 +1163,14 @@ async function editSession(s) {
   if (window._ATP_EDIT_COURTS.length) {
     document.getElementById('sNumCourts').value = window._ATP_EDIT_COURTS.length;
   }
+  // Required-levels prefill (founder 2026-12-12). Stored as JSONB array.
+  var editReq = s.required_levels;
+  if (typeof editReq === 'string') {
+    try { editReq = JSON.parse(editReq); } catch (e) { editReq = null; }
+  }
+  window._ATP_EDIT_REQUIRED_LEVELS = Array.isArray(editReq) ? editReq : [];
   buildCourtsUI();
+  updateRequiredLevelsUI();
   // Live streaming prefill — the cached session row already carries
   // is_streamable when present; the assigned ambassadors come from a
   // dedicated GET (since they live in a join table).

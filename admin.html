@@ -705,7 +705,7 @@
             <div style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap">
               <div class="admin-form-group" style="flex:1;min-width:180px">
                 <label class="admin-form-label" for="sSport">Sport *</label>
-                <select class="admin-form-select" id="sSport" onchange="updateSportLevels()">
+                <select class="admin-form-select" id="sSport" onchange="updateSportLevels();updateRequiredLevelsUI()">
                   <option value="">Select Sport</option>
                   <option value="padel">🎾 Padel Tennis</option>
                   <option value="football">⚽ Football</option>
@@ -720,6 +720,17 @@
               </div>
             </div>
             <div id="courtsContainer"></div>
+
+            <!-- REQUIRED LEVELS (registration gate) -->
+            <div id="requiredLevelsBlock" style="display:none;margin-top:14px;padding:12px;background:#0d0d0d;border:1px solid #2a2a2a;border-radius:8px">
+              <label class="admin-form-label" style="margin-bottom:6px;display:block">
+                🚦 Required level for registration
+                <span style="font-size:11px;color:#666;font-weight:400;margin-left:6px">
+                  (tick the levels allowed to sign up — leave empty for open to all)
+                </span>
+              </label>
+              <div id="requiredLevelsOptions" style="display:flex;flex-wrap:wrap;gap:8px"></div>
+            </div>
           </div>
 
 

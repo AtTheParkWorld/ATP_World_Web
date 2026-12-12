@@ -1082,6 +1082,14 @@ async function _ensureBootSchema() {
     await query(`ALTER TABLE members ADD COLUMN IF NOT EXISTS volleyball_level VARCHAR(20)`);
   } catch (e) { console.warn('[boot] volleyball_level column:', e.message); }
 
+  // Required levels for registration (founder 2026-12-12) — a session
+  // can restrict sign-up to members whose stored sport level matches
+  // one of the values in this JSONB array. Open to all when null /
+  // empty. Enforced in routes/bookings.js POST / before capacity.
+  try {
+    await query(`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS required_levels JSONB`);
+  } catch (e) { console.warn('[boot] sessions required_levels column:', e.message); }
+
   // Session sponsor / "Powered by" (v1.41.x) — lets admins attach a
   // sponsoring brand to a session: a logo, a click-through URL, and an
   // optional display name. Surfaces on the session card, booking

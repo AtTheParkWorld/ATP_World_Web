@@ -1116,6 +1116,7 @@ router.post('/migrate-sessions-schema', async (req, res, next) => {
     await query(`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS session_category VARCHAR(20) DEFAULT 'regular'`);
     await query(`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS sport_type VARCHAR(50)`);
     await query(`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS courts JSONB`);
+    await query(`ALTER TABLE sessions ADD COLUMN IF NOT EXISTS required_levels JSONB`);
     await query(`ALTER TABLE bookings ADD COLUMN IF NOT EXISTS court_name VARCHAR(100)`);
     // Add UAE + Oman countries to cities
     const cities = [

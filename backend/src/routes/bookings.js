@@ -68,6 +68,7 @@ router.post('/', authenticate, async (req, res, next) => {
               s.price, s.price_points, s.currency_code,
               s.capacity, s.status, s.points_reward,
               s.sponsor_name, s.sponsor_logo_url, s.sponsor_url,
+              s.sport_type, s.required_levels,
               t.name AS tribe_name, c.name AS city_name
        FROM sessions s
        LEFT JOIN tribes t ON t.id=s.tribe_id
@@ -75,13 +76,15 @@ router.post('/', authenticate, async (req, res, next) => {
        WHERE s.id=$1`,
       [session_id]
     ).catch(async (e) => {
-      // Pre-migration fallback: price_points / currency_code / sponsor_* don't exist yet.
+      // Pre-migration fallback: price_points / currency_code / sponsor_* /
+      // sport_type / required_levels don't all exist on every deploy yet.
       if (e.code === '42703') {
         return query(
           `SELECT s.id, s.name, s.scheduled_at, s.location, s.session_type,
                   s.price, 0 AS price_points, NULL AS currency_code,
                   s.capacity, s.status, s.points_reward,
                   NULL AS sponsor_name, NULL AS sponsor_logo_url, NULL AS sponsor_url,
+                  NULL AS sport_type, NULL AS required_levels,
                   t.name AS tribe_name, c.name AS city_name
            FROM sessions s
            LEFT JOIN tribes t ON t.id=s.tribe_id
@@ -130,6 +133,51 @@ router.post('/', authenticate, async (req, res, next) => {
     } catch (e) {
       if (e.code !== '42703' && e.code !== '42P01') throw e;
       // Pre-migration: column or table missing — allow booking through.
+    }
+
+    // Level gate (founder 2026-12-12): a session may require a specific
+    // level (or set of levels). Only members whose stored level for this
+    // sport matches may register. Open-to-all sessions have null /
+    // empty required_levels and skip the check entirely. A sport with
+    // no level column (e.g. running) ignores the field.
+    try {
+      let required = session.required_levels;
+      if (typeof required === 'string') {
+        try { required = JSON.parse(required); } catch (_) { required = null; }
+      }
+      if (Array.isArray(required) && required.length > 0) {
+        const courtsSvc = require('../services/courts');
+        const levelCol = courtsSvc.levelColumnForSport(session.sport_type);
+        if (levelCol) {
+          const { rows: lvlRows } = await query(
+            `SELECT ${levelCol} AS my_level FROM members WHERE id=$1`,
+            [req.member.id]
+          );
+          const myLevel = (lvlRows[0] && lvlRows[0].my_level) || null;
+          if (!myLevel) {
+            return res.status(403).json({
+              error: 'This session is level-restricted. Set your level in your profile before registering.',
+              code: 'LEVEL_NOT_SET',
+              required_levels: required,
+            });
+          }
+          const mine = String(myLevel).trim().toLowerCase();
+          const ok = required.some((l) => String(l).trim().toLowerCase() === mine);
+          if (!ok) {
+            return res.status(403).json({
+              error: 'This session is reserved for ' + required.join(' / ') +
+                     '. Your level is ' + myLevel + '.',
+              code: 'LEVEL_MISMATCH',
+              required_levels: required,
+              my_level: myLevel,
+            });
+          }
+        }
+      }
+    } catch (e) {
+      // Pre-migration: column missing — allow booking through, same
+      // pattern as the corporate gate above.
+      if (e.code !== '42703' && e.code !== '42P01') throw e;
     }
 
     // Check existing booking — pending_payment counts as "in flight" so
@@ -326,8 +374,12 @@ router.post('/', authenticate, async (req, res, next) => {
     }
 
     if (txResult.kind === 'pending_payment') {
+      // Founder rule 2026-12-12: NO QR until payment clears. The row carries
+      // an opaque placeholder so the NOT NULL constraints hold; the client
+      // never sees it.
+      const { qr_code, qr_token, ...safeBooking } = txResult.row;
       return res.status(202).json({
-        booking: txResult.row,
+        booking: safeBooking,
         status:  'pending_payment',
         payment_options: {
           ...pricing,
@@ -600,12 +652,17 @@ router.get('/:id/status', authenticate, async (req, res, next) => {
     );
     if (!rows.length) return res.status(404).json({ error: 'Booking not found' });
     const b = rows[0];
+    // Founder rule 2026-12-12: QR is withheld until payment clears. A
+    // paid booking sitting in pending_payment has a placeholder qr_code
+    // in the DB (the column is NOT NULL); the client must only see a
+    // real QR once status is confirmed or attended.
+    const hasQr = b.status === 'confirmed' || b.status === 'attended';
     res.json({
       id: b.id,
       status: b.status,
       is_paid: b.status === 'confirmed' || !!b.paid_at,
-      qrData: b.qr_code || null,
-      qrToken: b.qr_token || null,
+      qrData:  hasQr ? (b.qr_code  || null) : null,
+      qrToken: hasQr ? (b.qr_token || null) : null,
       payment_method: b.payment_method || null,
     });
   } catch (err) { next(err); }
@@ -913,7 +970,15 @@ router.get('/:token/qr-data', authenticate, async (req, res, next) => {
       [req.params.token, req.member.id]
     );
     if (!rows.length) return res.status(404).json({ error: 'Booking not found' });
-    res.json({ booking: rows[0] });
+    const b = rows[0];
+    // Founder rule 2026-12-12: no QR for a paid booking until payment
+    // clears. Return the row with qr fields nulled out — the UI shows a
+    // "complete payment" state instead of a rendered placeholder QR.
+    if (b.status === 'pending_payment') {
+      b.qr_code  = null;
+      b.qr_token = null;
+    }
+    res.json({ booking: b });
   } catch (err) { next(err); }
 });
 

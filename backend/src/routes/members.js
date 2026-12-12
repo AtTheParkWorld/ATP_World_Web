@@ -173,6 +173,15 @@ router.get('/bookings', authenticate, async (req, res, next) => {
        LIMIT 50`,
       [req.member.id]
     );
+    // Founder rule 2026-12-12: strip the QR from any booking still in
+    // pending_payment. The DB row carries a placeholder (qr_code is NOT
+    // NULL) but the client must only see a real QR after payment clears.
+    for (const r of rows) {
+      if (r.status === 'pending_payment') {
+        r.qr_code  = null;
+        r.qr_token = null;
+      }
+    }
     res.json({ bookings: rows });
   } catch (err) { next(err); }
 });
