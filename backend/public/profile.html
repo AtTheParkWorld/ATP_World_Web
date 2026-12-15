@@ -7320,10 +7320,14 @@ function loadWearables(force) {
   // (leaderboard fetched separately in openDevicesTab)
 }
 
-// Compact mirror of the Devices "This week" stats + a recent workout
-// line, rendered into the slot vacated by the offers card on Overview.
-// Empty state nudges to the Devices tab when no provider is connected.
+// Compact mirror of the Devices stats + a recent workout line, rendered
+// into the slot vacated by the offers card on Overview. Supports a
+// Today / 7d / 30d filter; selection is sticky via localStorage. Empty
+// state nudges to the Devices tab when no provider is connected.
+var _WEAR_MIRROR_CACHE = null;
 function renderWearableOverviewMirror(d) {
+  if (d) _WEAR_MIRROR_CACHE = d;
+  d = d || _WEAR_MIRROR_CACHE || {};
   var host = document.getElementById('wearableOverviewBody');
   if (!host) return;
   var conns = (d && d.connections) || [];
@@ -7336,7 +7340,10 @@ function renderWearableOverviewMirror(d) {
       '<button type="button" data-atp-call="showTab" data-args=\'["devices"]\' style="background:rgba(168,255,0,.12);color:var(--green);border:1px solid rgba(168,255,0,.4);padding:10px 16px;border-radius:8px;font-size:12px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;cursor:pointer">Connect a device →</button>';
     return;
   }
-  var week  = (d && d.week)  || {};
+  var ranges = (d && d.ranges) || { today: {}, week: d.week || {}, month: {} };
+  var selected = localStorage.getItem('atp_wear_range') || 'week';
+  if (!ranges[selected]) selected = 'week';
+  var r = ranges[selected] || {};
   var today = (d && d.today) || {};
   var recent = ((d && d.recent_workouts) || [])[0];
   function num(v, dp) {
@@ -7351,27 +7358,45 @@ function renderWearableOverviewMirror(d) {
   var recentLine = '';
   if (recent) {
     var rDt = recent.started_at ? new Date(recent.started_at).toLocaleDateString(undefined, { weekday:'short', day:'numeric', month:'short' }) : '';
-    var rName = recent.activity_type || recent.name || 'Workout';
-    var rDist = recent.distance_km ? num(recent.distance_km, 1) + ' km · ' : '';
-    var rMin  = recent.duration_min ? num(recent.duration_min) + ' min' : '';
+    var rName = recent.activity_type || recent.workout_type || recent.name || 'Workout';
+    var rDist = recent.distance_m ? num(recent.distance_m / 1000, 1) + ' km · ' : '';
+    var rMin  = recent.duration_s ? num(recent.duration_s / 60) + ' min' : '';
     recentLine =
       '<div style="margin-top:14px;padding-top:14px;border-top:1px solid rgba(255,255,255,.06);font-size:12px;color:var(--muted);line-height:1.5">' +
         'Last: <strong style="color:var(--white)">' + escapeHtml(rName) + '</strong> · ' +
         escapeHtml(rDist + rMin) + (rDt ? ' · ' + escapeHtml(rDt) : '') +
       '</div>';
   }
+  function tabBtn(key, label) {
+    var on = (key === selected);
+    return '<button type="button" data-wear-range="' + key + '" style="' +
+      'background:' + (on ? 'rgba(168,255,0,.18)' : 'transparent') + ';' +
+      'border:1px solid ' + (on ? 'rgba(168,255,0,.55)' : 'rgba(255,255,255,.12)') + ';' +
+      'color:' + (on ? 'var(--green)' : 'var(--muted)') + ';' +
+      'padding:5px 10px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:.08em;' +
+      'text-transform:uppercase;cursor:pointer">' + label + '</button>';
+  }
   host.innerHTML =
-    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px">' +
+    '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap">' +
       '<span style="font-size:12px;color:var(--light)">' + escapeHtml(providerName) + '</span>' +
       '<span style="font-size:10px;color:var(--green);font-weight:700;letter-spacing:.1em;text-transform:uppercase">● Synced</span>' +
     '</div>' +
+    '<div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap">' +
+      tabBtn('today', 'Today') + tabBtn('week', '7 days') + tabBtn('month', '30 days') +
+    '</div>' +
     '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;text-align:center">' +
-      '<div><div style="font-family:var(--ff-display);font-size:22px;font-weight:900;color:var(--green);line-height:1">' + num(week.workouts) + '</div><div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-top:4px">Workouts</div></div>' +
-      '<div><div style="font-family:var(--ff-display);font-size:22px;font-weight:900;color:var(--green);line-height:1">' + num(week.distance_km, 1) + '</div><div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-top:4px">km</div></div>' +
-      '<div><div style="font-family:var(--ff-display);font-size:22px;font-weight:900;color:var(--green);line-height:1">' + num(week.calories) + '</div><div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-top:4px">Calories</div></div>' +
-      '<div><div style="font-family:var(--ff-display);font-size:22px;font-weight:900;color:var(--green);line-height:1">' + num(week.active_minutes) + '</div><div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-top:4px">Active min</div></div>' +
+      '<div><div style="font-family:var(--ff-display);font-size:22px;font-weight:900;color:var(--green);line-height:1">' + num(r.workout_count) + '</div><div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-top:4px">Workouts</div></div>' +
+      '<div><div style="font-family:var(--ff-display);font-size:22px;font-weight:900;color:var(--green);line-height:1">' + num((r.distance_m||0)/1000, 1) + '</div><div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-top:4px">km</div></div>' +
+      '<div><div style="font-family:var(--ff-display);font-size:22px;font-weight:900;color:var(--green);line-height:1">' + num(r.calories) + '</div><div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-top:4px">Calories</div></div>' +
+      '<div><div style="font-family:var(--ff-display);font-size:22px;font-weight:900;color:var(--green);line-height:1">' + num((r.duration_s||0)/60) + '</div><div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-top:4px">Active min</div></div>' +
     '</div>' +
     recentLine;
+  Array.prototype.forEach.call(host.querySelectorAll('[data-wear-range]'), function(btn){
+    btn.addEventListener('click', function(){
+      localStorage.setItem('atp_wear_range', btn.getAttribute('data-wear-range'));
+      renderWearableOverviewMirror();
+    });
+  });
 }
 
 // Called whenever the member opens the Devices tab. Pulls fresh /me data,

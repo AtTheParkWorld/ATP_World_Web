@@ -294,16 +294,25 @@ router.get('/me', authenticate, async (req, res, next) => {
         LIMIT 12`,
       [req.member.id]
     );
-    const { rows: weekly } = await query(
-      `SELECT COALESCE(SUM(distance_m),0)::int AS distance_m,
-              COALESCE(SUM(duration_s),0)::int AS duration_s,
-              COALESCE(SUM(calories),0)::int   AS calories,
-              COUNT(*)::int                    AS workout_count
-         FROM wearable_workouts
-        WHERE member_id=$1
-          AND started_at >= NOW() - INTERVAL '7 days'`,
-      [req.member.id]
-    );
+    // Aggregate workouts for today / 7d / 30d in one trip so the UI can
+    // flip between ranges without refetching.
+    const aggregate = async (sinceSql) => {
+      const { rows } = await query(
+        `SELECT COALESCE(SUM(distance_m),0)::int AS distance_m,
+                COALESCE(SUM(duration_s),0)::int AS duration_s,
+                COALESCE(SUM(calories),0)::int   AS calories,
+                COUNT(*)::int                    AS workout_count
+           FROM wearable_workouts
+          WHERE member_id=$1 AND ${sinceSql}`,
+        [req.member.id]
+      );
+      return rows[0];
+    };
+    const [day, weekly, monthly] = await Promise.all([
+      aggregate(`started_at::date = CURRENT_DATE`),
+      aggregate(`started_at >= NOW() - INTERVAL '7 days'`),
+      aggregate(`started_at >= NOW() - INTERVAL '30 days'`),
+    ]);
     const { rows: today } = await query(
       `SELECT MAX(steps)::int AS steps, MAX(distance_m)::int AS distance_m,
               MAX(active_calories)::int AS active_calories
@@ -315,13 +324,14 @@ router.get('/me', authenticate, async (req, res, next) => {
     res.json({
       connections: conns,
       recent_workouts: recentWorkouts,
-      week: weekly[0],
+      week: weekly,
+      ranges: { today: day, week: weekly, month: monthly },
       today: today[0] || {},
       consent: consent[0] || null,
       available: providers.list().map(p => ({ name: p.name, displayName: p.displayName, enabled: p.enabled() })),
     });
   } catch (err) {
-    if (err.code === '42P01') return res.json({ connections: [], recent_workouts: [], week: {}, today: {}, available: [] });
+    if (err.code === '42P01') return res.json({ connections: [], recent_workouts: [], week: {}, ranges: { today: {}, week: {}, month: {} }, today: {}, available: [] });
     next(err);
   }
 });
