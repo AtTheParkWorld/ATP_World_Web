@@ -130,17 +130,39 @@ async function fetchRecentWorkouts() {
   return [];
 }
 
-// One-shot backfill request — call this once when a member first connects
-// to receive historical data. Garmin pushes the data back to our webhook.
+// One-shot backfill request — call this when a member first connects
+// (or on admin resync). Garmin's backfill endpoint only accepts a
+// 24-hour window per request, so we chunk the history day-by-day and
+// fire one request per summaryType per day. Garmin schedules the pushes
+// and streams them back to our webhook over the next few minutes.
+//
+// Returns { requests_sent, errors } so the caller can log + surface it.
 async function requestBackfill(conn, daysBack = 30) {
-  const end = Math.floor(Date.now() / 1000);
-  const start = end - (daysBack * 86400);
-  try {
-    await fetch(`${API_BASE}/wellness-api/rest/backfill/activities?summaryStartTimeInSeconds=${start}&summaryEndTimeInSeconds=${end}`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${conn.access_token}` },
-    });
-  } catch (e) { /* best-effort */ }
+  const TYPES = ['activities', 'dailies'];
+  const now = Math.floor(Date.now() / 1000);
+  const results = { requests_sent: 0, scheduled: 0, errors: [] };
+  for (let i = 0; i < daysBack; i++) {
+    const end   = now - (i * 86400);
+    const start = end - 86400;
+    for (const type of TYPES) {
+      results.requests_sent++;
+      try {
+        const r = await fetch(
+          `${API_BASE}/wellness-api/rest/backfill/${type}?summaryStartTimeInSeconds=${start}&summaryEndTimeInSeconds=${end}`,
+          { method: 'GET', headers: { Authorization: `Bearer ${conn.access_token}` } }
+        );
+        if (r.ok || r.status === 202) {
+          results.scheduled++;
+        } else {
+          const body = await r.text().catch(() => '');
+          results.errors.push({ type, day: i, status: r.status, body: body.slice(0, 200) });
+        }
+      } catch (e) {
+        results.errors.push({ type, day: i, status: 0, body: String(e.message || e).slice(0, 200) });
+      }
+    }
+  }
+  return results;
 }
 
 // Garmin "Daily Summaries" — pollable, gives steps/calories/distance.

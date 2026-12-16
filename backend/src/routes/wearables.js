@@ -404,8 +404,9 @@ router.get('/callback/:provider', async (req, res, next) => {
         // adapter expects plaintext access_token / refresh_token.
         const conn = wcrypt.decryptConn(rows[0]);
         if (typeof adapter.requestBackfill === 'function') {
-          await adapter.requestBackfill(conn, 30);
-          _logSync(decoded.m, adapter.name, 'backfill', 'ok');
+          const r = await adapter.requestBackfill(conn, 30);
+          const detail = r ? `${r.scheduled}/${r.requests_sent} scheduled; ${r.errors ? r.errors.length : 0} errors` : null;
+          _logSync(decoded.m, adapter.name, 'backfill', (r && r.scheduled) ? 'ok' : 'error', detail, r);
         } else {
           await _syncOne(conn);
         }
@@ -764,6 +765,78 @@ router.get('/debug/strava-test', authenticate, async (req, res, next) => {
     } catch (e) { out.tests.activities = { error: String(e.message) }; }
 
     res.json(out);
+  } catch (err) { next(err); }
+});
+
+// ── Diagnostic: live Garmin probe + manual backfill retrigger ──
+// GET returns the connection state, token freshness, and a live probe
+// to Garmin's /user/id endpoint (cheapest auth-check) so we can see
+// whether the stored token is valid and whether Garmin is accepting
+// backfill requests at all. No tokens are returned.
+router.get('/debug/garmin-test', authenticate, async (req, res, next) => {
+  try {
+    const { rows } = await query(
+      `SELECT * FROM wearable_connections WHERE member_id=$1 AND provider='garmin' AND status='active' LIMIT 1`,
+      [req.member.id]
+    );
+    if (!rows.length) return res.json({ error: 'No active Garmin connection for the calling account' });
+    const conn = (await _ensureFreshToken(rows[0])) || wcrypt.decryptConn(rows[0]);
+    const out = {
+      connection: {
+        provider_user_id: conn.provider_user_id,
+        status: conn.status,
+        scopes: conn.scopes,
+        last_sync_at: conn.last_sync_at,
+        token_expires_at: conn.token_expires_at,
+        token_expires_in_minutes: conn.token_expires_at
+          ? Math.round((new Date(conn.token_expires_at).getTime() - Date.now()) / 60000)
+          : null,
+      },
+      tests: {},
+    };
+    try {
+      const r = await fetch('https://apis.garmin.com/wellness-api/rest/user/id', {
+        headers: { Authorization: `Bearer ${conn.access_token}` },
+      });
+      const body = r.ok ? await r.json() : await r.text();
+      out.tests.userId = { status: r.status, body: typeof body === 'string' ? body.slice(0, 300) : body };
+    } catch (e) { out.tests.userId = { error: String(e.message) }; }
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      const r = await fetch(
+        `https://apis.garmin.com/wellness-api/rest/backfill/activities?summaryStartTimeInSeconds=${now - 86400}&summaryEndTimeInSeconds=${now}`,
+        { headers: { Authorization: `Bearer ${conn.access_token}` } }
+      );
+      const body = await r.text().catch(() => '');
+      out.tests.backfillProbe = { status: r.status, body: body.slice(0, 300) };
+    } catch (e) { out.tests.backfillProbe = { error: String(e.message) }; }
+    const { rows: recentLog } = await query(
+      `SELECT action, status, detail, created_at FROM wearable_sync_log
+        WHERE member_id=$1 AND provider='garmin'
+        ORDER BY created_at DESC LIMIT 10`,
+      [req.member.id]
+    );
+    out.recent_log = recentLog;
+    res.json(out);
+  } catch (err) { next(err); }
+});
+
+// POST /api/wearables/debug/garmin-backfill  — re-fire the 30-day backfill
+// for the calling member's Garmin connection. Returns per-request results
+// so we can see exactly what Garmin accepted or rejected.
+router.post('/debug/garmin-backfill', authenticate, async (req, res, next) => {
+  try {
+    const { rows } = await query(
+      `SELECT * FROM wearable_connections WHERE member_id=$1 AND provider='garmin' AND status='active' LIMIT 1`,
+      [req.member.id]
+    );
+    if (!rows.length) return res.json({ error: 'No active Garmin connection' });
+    const adapter = providers.get('garmin');
+    const conn = (await _ensureFreshToken(rows[0])) || wcrypt.decryptConn(rows[0]);
+    const result = await adapter.requestBackfill(conn, 30);
+    _logSync(req.member.id, 'garmin', 'backfill-manual', result.scheduled ? 'ok' : 'error',
+      `${result.scheduled}/${result.requests_sent} scheduled; ${result.errors.length} errors`, result);
+    res.json(result);
   } catch (err) { next(err); }
 });
 
