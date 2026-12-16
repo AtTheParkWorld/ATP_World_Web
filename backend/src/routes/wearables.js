@@ -811,7 +811,7 @@ router.get('/debug/garmin-test', authenticate, async (req, res, next) => {
       out.tests.backfillProbe = { status: r.status, body: body.slice(0, 300) };
     } catch (e) { out.tests.backfillProbe = { error: String(e.message) }; }
     const { rows: recentLog } = await query(
-      `SELECT action, status, detail, created_at FROM wearable_sync_log
+      `SELECT kind, status, detail, created_at FROM wearable_sync_log
         WHERE member_id=$1 AND provider='garmin'
         ORDER BY created_at DESC LIMIT 10`,
       [req.member.id]
